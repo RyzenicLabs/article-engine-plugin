@@ -13,9 +13,8 @@ Hard rules:
 - Name general concepts only. NEVER mention the project, client, company, product, internal service names, repository names, function, class, table, endpoint, queue, environment variable or repository names, other code identifiers, file names, paths, hostnames, URLs, emails, IP addresses, people or secrets, in any field.
 - If a concept can only be described by using such a name, omit that signal.
 - Pick only substantive concepts that were actually involved. Skip trivia and routine edits.
+- If nothing substantive was involved, return [].
 
 Examples:
 - Bad: "Refactored AcmePay's InvoiceSyncWorker retry logic" (names a company and a class).
 - Good: concept "Retry with exponential backoff and jitter", category "distributed-systems/resilience".
-
-- If nothing substantive was involved, return [].
