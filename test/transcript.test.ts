@@ -188,17 +188,17 @@ describe("bounds and offset edge cases", () => {
     const f = join(tmp, "env.jsonl");
     writeFileSync(f, JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "API_KEY=hunter2 FOO=bar npm test" } }] } }) + "\n");
     const { digest } = await digestTranscript(f);
-    expect(digest.tools).toEqual({ Bash: 1, "bash:npm": 1 });
+    expect(digest.tools).toEqual({ Bash: 1 });
     expect(JSON.stringify(digest)).not.toContain("hunter2");
   });
 
-  it("handles quoted env values and rejects odd first tokens", async () => {
+  it("records no first token for env-prefixed commands or odd tokens", async () => {
     const f = join(tmp, "quote.jsonl");
     const rec = (command: string) =>
       JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command } }] } });
-    writeFileSync(f, [rec('PASS="a b" npm test'), rec("X='p q' Y=z git status"), rec('"weird token" arg')].join("\n") + "\n");
+    writeFileSync(f, [rec('PASS="a b" npm test'), rec("X='p q' Y=z git status"), rec('"weird token" arg'), rec('PASS="a\\"b c" npm test'), rec("git status")].join("\n") + "\n");
     const { digest } = await digestTranscript(f);
-    expect(digest.tools).toEqual({ Bash: 3, "bash:npm": 1, "bash:git": 1 });
+    expect(digest.tools).toEqual({ Bash: 5, "bash:git": 1 });
   });
 
   it("returns empty digest and size when fromOffset exceeds file size", async () => {
