@@ -71,4 +71,37 @@ describe("gateSignals", () => {
     expect(r.kept.map((s) => s.id)).toEqual(["s1"]);
     expect(r.dropped.map((d) => d.id)).toEqual(["s2"]);
   });
+
+  it("matches patterns through NFKC and invisible characters", () => {
+    for (const text of ["\uFF48\uFF54\uFF54\uFF50\uFF53\uFF1A\uFF0F\uFF0Fx.io", "https:/\u200B/x.io", "bob@exa\u00ADmple.com", "C\u2060:\\x"]) {
+      expect(gateSignals([sig({ concept: text })], []).kept).toEqual([]);
+    }
+  });
+
+  it.each([
+    ["home-tilde", "open ~/proj now"],
+    ["home-tilde", "~\\proj"],
+    ["root-path", "in /root/.ssh"],
+    ["local-email", "bob@localhost"],
+    ["ipv6", "addr fe80::1 up"],
+    ["ipv6", "addr 2001:db8:0:0:0:0:0:1"],
+    ["ipv6", "loopback ::1"],
+    ["ipv6", "2001:db8::ff00:42:8329"],
+  ])("drops extra pattern %s", (name, text) => {
+    const r = gateSignals([sig({ tech: [text] })], []);
+    expect(r.dropped).toEqual([{ id: "s1", reason: `pattern:${name}` }]);
+  });
+
+  it("does not flag times, ratios, scopes or tilde mid-word", () => {
+    for (const text of ["at 12:30", "ratio 16:9", "time 12:30:45", "std::vector", "approx ~5/10", "a~/b"]) {
+      expect(gateSignals([sig({ concept: text })], []).kept).toHaveLength(1);
+    }
+  });
+
+  it("drops non-string fields as invalid-field", () => {
+    for (const bad of [{ concept: 5 }, { tech: ["ok", 3] }, { tech: undefined }, { why_relevant: null }]) {
+      const r = gateSignals([sig(bad as unknown as Partial<Signal>)], []);
+      expect(r.dropped).toEqual([{ id: "s1", reason: "invalid-field" }]);
+    }
+  });
 });
