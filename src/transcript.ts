@@ -1,4 +1,4 @@
-import { createReadStream, openSync, readSync, closeSync } from "node:fs";
+import { createReadStream, openSync, readSync, closeSync, statSync } from "node:fs";
 
 export type Digest = {
   sessionId: string;
@@ -12,6 +12,7 @@ export type Digest = {
 const NL = 0x0a;
 const PROMPT_MAX = 800;
 const ASSISTANT_MAX = 600;
+const COLLECT_BUDGET = 30000;
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -24,7 +25,7 @@ function cleanPrompt(s: string): string {
 }
 
 function firstToken(command: string): string | null {
-  const word = command.trim().split(/\s+/)[0] ?? "";
+  const word = command.trim().split(/\s+/).find((w) => !w.includes("=")) ?? "";
   const stripped = word.replace(/^["']+|["']+$/g, "");
   const base = stripped.slice(Math.max(stripped.lastIndexOf("/"), stripped.lastIndexOf("\\")) + 1).toLowerCase();
   if (!base || /[\\/]/.test(base)) return null;
@@ -49,6 +50,8 @@ export async function digestTranscript(
 ): Promise<{ digest: Digest; endOffset: number }> {
   const digest: Digest = { sessionId: "", title: null, userPrompts: [], assistantText: [], tools: {}, extensions: [] };
   const exts = new Set<string>();
+  let promptChars = 0;
+  let assistantChars = 0;
 
   const handle = (line: string): void => {
     if (!line.trim()) return;
@@ -79,7 +82,11 @@ export async function digestTranscript(
       }
       for (const t of texts) {
         const c = cleanPrompt(t);
-        if (c) digest.userPrompts.push(c);
+        if (c && promptChars < COLLECT_BUDGET) {
+          const t2 = c.slice(0, PROMPT_MAX);
+          digest.userPrompts.push(t2);
+          promptChars += t2.length;
+        }
       }
       return;
     }
@@ -89,7 +96,11 @@ export async function digestTranscript(
       if (!isObj(b)) continue;
       if (b.type === "text" && typeof b.text === "string") {
         const t = b.text.trim();
-        if (t) digest.assistantText.push(t);
+        if (t && assistantChars < COLLECT_BUDGET) {
+          const t2 = t.slice(0, ASSISTANT_MAX);
+          digest.assistantText.push(t2);
+          assistantChars += t2.length;
+        }
       } else if (b.type === "tool_use" && typeof b.name === "string") {
         bump(digest.tools, b.name);
         const input = isObj(b.input) ? b.input : {};
@@ -108,6 +119,9 @@ export async function digestTranscript(
     }
   };
 
+  const size = statSync(path).size;
+  if (fromOffset > size) return { digest, endOffset: size };
+
   // If fromOffset is mid-line, the partial first line must be discarded.
   let skipPartial = false;
   if (fromOffset > 0) {
@@ -120,7 +134,8 @@ export async function digestTranscript(
     }
   }
 
-  let offset = fromOffset;
+  let offset = fromOffset; // bytes read so far
+  let endOffset = fromOffset; // just past the last newline-terminated line
   let pending: Buffer[] = [];
   const flush = (): void => {
     const line = Buffer.concat(pending).toString("utf8").replace(/\r$/, "");
@@ -131,6 +146,7 @@ export async function digestTranscript(
 
   const stream = createReadStream(path, { start: fromOffset });
   for await (const chunk of stream as AsyncIterable<Buffer>) {
+    const base = offset;
     offset += chunk.length;
     let start = 0;
     let i: number;
@@ -138,13 +154,14 @@ export async function digestTranscript(
       pending.push(chunk.subarray(start, i));
       flush();
       start = i + 1;
+      endOffset = base + start;
     }
     if (start < chunk.length) pending.push(chunk.subarray(start));
   }
-  if (pending.length) flush();
+  // An unterminated trailing line is left for the next run.
 
   digest.extensions = [...exts].sort();
-  return { digest, endOffset: offset };
+  return { digest, endOffset };
 }
 
 export function renderDigest(d: Digest, maxChars = 30000): string {
