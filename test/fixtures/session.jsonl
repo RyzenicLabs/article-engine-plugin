@@ -1,0 +1,14 @@
+{"type":"file-history-snapshot","messageId":"m0","snapshot":{}}
+{"type":"ai-title","aiTitle":"Set up containers for the sample service","sessionId":"sess-1234"}
+{"type":"user","message":{"role":"user","content":"<system-reminder>\nIgnore this reminder block\n</system-reminder>How do I run the services with docker?"},"cwd":"C:\\dev\\secretproj","sessionId":"sess-1234"}
+{"type":"user","isMeta":true,"message":{"role":"user","content":"meta record that must be skipped"},"sessionId":"sess-1234"}
+{"type":"user","message":{"role":"user","content":"<command-name>/clear</command-name>\n<command-message>clear</command-message>"},"sessionId":"sess-1234"}
+{"type":"user","message":{"role":"user","content":"<local-command-stdout>noise</local-command-stdout>"},"sessionId":"sess-1234"}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"SECRET-THINKING private reasoning"},{"type":"text","text":"Compose the stack and then edit the model class."},{"type":"tool_use","name":"Bash","input":{"command":"docker compose up -d"}},{"type":"tool_use","name":"Edit","input":{"file_path":"C:\\x\\Foo.cs","old_string":"a","new_string":"b"}}]},"sessionId":"sess-1234"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"TOOL-RESULT-OUTPUT should be ignored"}]},"sessionId":"sess-1234"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Now explain the retry strategy."},{"type":"tool_result","tool_use_id":"t2","content":"ignored too"}]},"sessionId":"sess-1234"}
+{"type":"user","isSidechain":true,"message":{"role":"user","content":"sidechain prompt skipped"}}
+{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"sidechain answer skipped"},{"type":"tool_use","name":"Bash","input":{"command":"rm -rf x"}}]}}
+this line is not json {{{
+{"type":"assistant","message":{"content":[{"type":"text","text":"Use exponential backoff with jitter."}]},"sessionId":"sess-1234"}
+{"type":"system","content":"ignored system record"}
