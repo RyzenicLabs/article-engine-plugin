@@ -92,8 +92,8 @@ describe("gateSignals", () => {
     expect(r.dropped).toEqual([{ id: "s1", reason: `pattern:${name}` }]);
   });
 
-  it("does not flag times, ratios, scopes or tilde mid-word", () => {
-    for (const text of ["at 12:30", "ratio 16:9", "time 12:30:45", "std::vector", "approx ~5/10", "a~/b"]) {
+  it("does not flag times, ratios, or scopes", () => {
+    for (const text of ["at 12:30", "ratio 16:9", "time 12:30:45", "std::vector", "approx ~5/10"]) {
       expect(gateSignals([sig({ concept: text })], []).kept).toHaveLength(1);
     }
   });
@@ -103,5 +103,25 @@ describe("gateSignals", () => {
       const r = gateSignals([sig(bad as unknown as Partial<Signal>)], []);
       expect(r.dropped).toEqual([{ id: "s1", reason: "invalid-field" }]);
     }
+  });
+
+  it("round 2: home-tilde matches anywhere", () => {
+    for (const text of ["Config in `~/.claude` dir", "path=~/x", "[~/notes] file", "a~/b"]) {
+      expect(gateSignals([sig({ concept: text })], []).dropped).toEqual([{ id: "s1", reason: "pattern:home-tilde" }]);
+    }
+  });
+
+  it("round 2: strips all format characters before patterns", () => {
+    for (const text of ["C:\u202E\\x", "C:\u200E\\x", "C:\u180E\\x"]) {
+      expect(gateSignals([sig({ concept: text })], []).dropped).toEqual([{ id: "s1", reason: "pattern:windows-path" }]);
+    }
+  });
+
+  it("round 2: local-email exempts package@version tokens", () => {
+    for (const text of ["npm i react@18", "create-next-app@latest", "@types/node@20", "x@Next and y@RC1", "`@types/node@20`"]) {
+      expect(gateSignals([sig({ concept: text })], []).kept).toHaveLength(1);
+    }
+    expect(gateSignals([sig({ concept: "bob@devbox" })], []).dropped).toEqual([{ id: "s1", reason: "pattern:local-email" }]);
+    expect(gateSignals([sig({ concept: "use react@18 and bob@devbox" })], []).dropped).toEqual([{ id: "s1", reason: "pattern:local-email" }]);
   });
 });

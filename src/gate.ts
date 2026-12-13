@@ -3,21 +3,33 @@ import { findSensitive } from "./terms.js";
 
 export type Dropped = { id: string; reason: string };
 
+// user@host with no dot. Skips package@version tokens (react@18, pkg@latest, @scope/pkg@x).
+const VERSIONISH = /^(\d|(latest|next|canary|beta|alpha|rc|lts|stable)(?![A-Za-z]))/i;
+function hasLocalEmail(text: string): boolean {
+  for (const raw of text.match(/\S+/g) ?? []) {
+    if (/^[`"'(\[<]*@/.test(raw)) continue;
+    for (const m of raw.matchAll(/\b[\w.+-]+@([A-Za-z0-9-]+)\b/g)) {
+      if (!VERSIONISH.test(m[1])) return true;
+    }
+  }
+  return false;
+}
+
 // url first: the windows-path regex also matches the "s:/" in "https://".
-const PATTERNS: [string, RegExp][] = [
+const PATTERNS: [string, RegExp | ((t: string) => boolean)][] = [
   ["url", /https?:\/\//i],
   ["windows-path", /[A-Za-z]:[\\/]/],
   ["unc-path", /\\\\[^\\\s]+\\/],
-  ["home-tilde", /(^|[\s"'(])~[\\/]/],
+  ["home-tilde", /~[\\/]/],
   ["root-path", /\/root\//],
   ["unix-home", /\/(home|Users)\//],
   ["email", /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+/],
-  ["local-email", /\b[\w.+-]+@[A-Za-z0-9-]+\b/],
+  ["local-email", hasLocalEmail],
   ["ipv6", /(?<![\w:])(?:(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?|::[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6}|(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4})(?![\w:])/i],
   ["ipv4", /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/],
 ];
 
-const INVISIBLES = /[\u200B-\u200D\u2060\uFEFF\u00AD]/g;
+const INVISIBLES = /\p{Cf}/gu;
 const normalizeForPatterns = (t: string) => t.normalize("NFKC").replace(INVISIBLES, "");
 
 function contentFields(s: Signal): unknown[] {
@@ -36,7 +48,7 @@ function reasonFor(s: Signal, terms: string[]): string | null {
   }
   for (const f of texts) {
     const n = normalizeForPatterns(f);
-    for (const [name, re] of PATTERNS) if (re.test(n)) return `pattern:${name}`;
+    for (const [name, p] of PATTERNS) if (typeof p === "function" ? p(n) : p.test(n)) return `pattern:${name}`;
   }
   return null;
 }
