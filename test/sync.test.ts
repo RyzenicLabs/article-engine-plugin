@@ -37,7 +37,7 @@ beforeAll(() => {
 afterAll(() => {
   if (savedEnv.g === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = savedEnv.g;
   if (savedEnv.n === undefined) delete process.env.GIT_CONFIG_NOSYSTEM; else process.env.GIT_CONFIG_NOSYSTEM = savedEnv.n;
-  rmSync(isoDir, { recursive: true, force: true });
+  rmSync(isoDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
 let tmp: string, bare: string, home: string, cfg: Config;
@@ -59,7 +59,7 @@ beforeEach(() => {
   mkdirSync(home);
   cfg = { machineId: "m1", repoSshUrl: bare, authorName: "Tester", authorEmail: "t@x.test", salt: "salty", model: "haiku" };
 });
-afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+afterEach(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
 
 describe("sync", () => {
   it("ensureClone clones and sets repo-local config only", async () => {

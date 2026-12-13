@@ -1,0 +1,2 @@
+src/prompts/*.md text eol=lf
+* text=auto

@@ -6,7 +6,7 @@ import { digestTranscript, renderDigest, type Digest } from "../src/transcript.j
 
 const fixture = join(import.meta.dirname, "fixtures", "session.jsonl");
 const tmp = mkdtempSync(join(tmpdir(), "ae-transcript-"));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+afterAll(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
 
 describe("digestTranscript", () => {
   it("captures title and sessionId", async () => {

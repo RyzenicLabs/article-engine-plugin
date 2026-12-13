@@ -127,7 +127,8 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
         if (args.length === 0) throw new Error("deny requires at least one term");
         mkdirSync(home, { recursive: true });
         const f = paths(home).terms;
-        const prefix = existsSync(f) && !readFileSync(f, "utf8").endsWith("\n") && readFileSync(f, "utf8") !== "" ? "\n" : "";
+        const cur = existsSync(f) ? readFileSync(f, "utf8") : "";
+        const prefix = cur !== "" && !cur.endsWith("\n") ? "\n" : "";
         appendFileSync(f, prefix + args.join("\n") + "\n");
         out(`added ${args.length} term(s)`);
         return 0;
@@ -145,12 +146,10 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
       }
       case "backfill": {
         if (!loadConfig(home)) throw new Error("not set up; run setup first");
-        const { failedPush } = await backfill({ home, claudeHome: deps.claudeHome ?? join(homedir(), ".claude"), run: deps.run, out });
-        if (failedPush) {
-          err(`push failed (signals stay in the outbox; run push later): ${failedPush}`);
-          return 1;
-        }
-        return 0;
+        const { failedPush, ok, tally } = await backfill({ home, claudeHome: deps.claudeHome ?? join(homedir(), ".claude"), run: deps.run, out });
+        if (!ok) err(`backfill had failures (error=${tally.error} locked=${tally.locked}); see ${paths(home).log}`);
+        if (failedPush) err(`push failed (signals stay in the outbox; run push later): ${failedPush}`);
+        return !ok || failedPush ? 1 : 0;
       }
       default:
         err("usage: article-engine <hook-session-end|harvest|setup|deny|status|push|backfill|--version>");

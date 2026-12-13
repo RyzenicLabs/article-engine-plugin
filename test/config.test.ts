@@ -10,7 +10,7 @@ beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), "ae-config-"));
 });
 afterEach(() => {
-  rmSync(tmp, { recursive: true, force: true });
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   if (saved === undefined) delete process.env.ARTICLE_ENGINE_HOME;
   else process.env.ARTICLE_ENGINE_HOME = saved;
 });

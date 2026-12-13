@@ -9,6 +9,8 @@ import { loadState, saveState, withLock } from "./state.js";
 import { ensureClone, pushOutbox } from "./sync.js";
 import type { Digest } from "./transcript.js";
 
+export type Tally = { ok: number; skipped: number; error: number; locked: number };
+
 const LOCK_WAIT_MS = 10 * 60_000;
 
 function transcripts(claudeHome: string): { file: string; mtime: number }[] {
@@ -58,17 +60,20 @@ export async function backfill(o: {
   claudeHome: string;
   run?: RunClaude;
   out: (s: string) => void;
-}): Promise<{ failedPush: string | null }> {
+}): Promise<{ failedPush: string | null; tally: Tally; ok: boolean }> {
   const { home, claudeHome, out } = o;
   const run = o.run ?? runClaude;
   const files = transcripts(claudeHome);
   const stems = new Set(files.map((f) => basename(f.file, ".jsonl")));
-  const groups = [...(await historyGroups(claudeHome, stems))].filter(([id]) => loadState(home).sessions[`history:${id}`] === undefined);
+  const doneState = loadState(home);
+  const groups = [...(await historyGroups(claudeHome, stems))].filter(([id]) => doneState.sessions[`history:${id}`] === undefined);
   const total = files.length + groups.length;
   let n = 0;
+  const tally: Tally = { ok: 0, skipped: 0, error: 0, locked: 0 };
 
   for (const f of files) {
-    await harvestSession({ home, transcriptPath: f.file, sessionId: basename(f.file, ".jsonl"), run, push: false });
+    const r = await harvestSession({ home, transcriptPath: f.file, sessionId: basename(f.file, ".jsonl"), run, push: false });
+    tally[r.status]++;
     out(`${++n}/${total}`);
   }
 
@@ -77,6 +82,7 @@ export async function backfill(o: {
     const res = await withLock(
       home,
       async () => {
+        if (loadState(home).sessions[`history:${id}`] !== undefined) return { status: "skipped" as const };
         const r = await harvestDigest({ home, digest, sessionId: id, source: "prompts-only", run, push: false });
         if (r.status !== "error") {
           const state = loadState(home);
@@ -87,20 +93,26 @@ export async function backfill(o: {
       },
       LOCK_WAIT_MS,
     );
-    if (res === "locked") log(home, `session=history:${id} status=locked`);
+    if (res === "locked") {
+      log(home, `session=history:${id} status=locked`);
+      tally.locked++;
+    } else tally[res.status]++;
     out(`${++n}/${total}`);
   }
 
+  out(`done: ok=${tally.ok} skipped=${tally.skipped} error=${tally.error} locked=${tally.locked}`);
+  const attempted = tally.ok + tally.error;
+  const ok = tally.error === 0 && tally.locked === 0 && !(attempted > 0 && tally.error === attempted);
   const cfg = loadConfig(home);
-  if (!cfg) return { failedPush: "no config" };
+  if (!cfg) return { failedPush: "no config", tally, ok };
   try {
     await ensureClone(home, cfg);
     const { pushed } = await pushOutbox(home, cfg);
     out(`pushed ${pushed}`);
-    return { failedPush: null };
+    return { failedPush: null, tally, ok };
   } catch (e) {
     const msg = (e as Error).message;
     log(home, `backfill push failed: ${msg}`);
-    return { failedPush: msg };
+    return { failedPush: msg, tally, ok };
   }
 }

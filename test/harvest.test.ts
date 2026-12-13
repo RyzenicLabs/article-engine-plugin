@@ -25,7 +25,7 @@ beforeEach(() => {
   writeFileSync(paths(home).terms, "acmecorp\n");
   tpath = join(home, "t.jsonl");
 });
-afterEach(() => rmSync(home, { recursive: true, force: true }));
+afterEach(() => rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
 
 const outboxFiles = () => (existsSync(paths(home).outbox) ? readdirSync(paths(home).outbox) : []);
 const logText = () => readFileSync(paths(home).log, "utf8");

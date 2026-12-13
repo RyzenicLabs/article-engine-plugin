@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,6 +23,7 @@ beforeEach(() => {
   delete process.env.ARTICLE_ENGINE_HARVESTING;
 });
 afterEach(() => {
+  for (const d of [home, claudeHome]) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   delete process.env.ARTICLE_ENGINE_HARVESTING;
 });
 
@@ -147,41 +148,69 @@ describe("deny / status / errors", () => {
 });
 
 describe("backfill", () => {
-  const sig = JSON.stringify([{ concept: "Idempotent retries", why_relevant: "Retries needed to be safe.", depth_hint: "relied on it", tech: ["HTTP"] }]);
-  it("harvests transcripts oldest first, then prompts-only history, state-tracked, push failure reported", async () => {
-    saveConfig(home, { ...cfg, repoSshUrl: join(home, "nonexistent-remote") });
-    const proj = join(claudeHome, "projects", "p1");
-    mkdirSync(proj, { recursive: true });
-    const line = (t: string) => JSON.stringify({ type: "user", message: { role: "user", content: t } });
-    writeFileSync(join(proj, "sess-a.jsonl"), [line("first question here please"), line("second question here please")].join("\n") + "\n");
-    const hist = [
-      { display: "has transcript prompt one", sessionId: "sess-a" },
-      { display: "orphan prompt number one", sessionId: "orph" },
-      { display: "/clear", sessionId: "orph" },
-      { display: "orphan prompt number two", sessionId: "orph" },
-    ];
-    writeFileSync(join(claudeHome, "history.jsonl"), hist.map((h) => JSON.stringify(h)).join("\n") + "\n");
+  const sig = JSON.stringify([{ concept: "Idempotent retries", category: "pattern", why_relevant: "Retries needed to be safe.", depth_hint: "relied on it", tech: ["HTTP"] }]);
+  const line = (t: string) => JSON.stringify({ type: "user", message: { role: "user", content: t } });
+  const transcript = (name: string, tag: string, mtimeSec: number) => {
+    const dir = join(claudeHome, "projects", "p1");
+    mkdirSync(dir, { recursive: true });
+    const f = join(dir, name + ".jsonl");
+    writeFileSync(f, [line(`${tag} question one please`), line(`${tag} question two please`)].join("\n") + "\n");
+    utimesSync(f, mtimeSec, mtimeSec);
+  };
+  const outboxSignals = () => readdirSync(paths(home).outbox).map((f) => JSON.parse(readFileSync(join(paths(home).outbox, f), "utf8")));
+  const unreachable = () => saveConfig(home, { ...cfg, repoSshUrl: join(home, "nonexistent-remote") });
+
+  it("harvests transcripts oldest first, then prompts-only history with right sources", async () => {
+    unreachable();
+    transcript("newer", "NEWER", 2_000_000);
+    transcript("older", "OLDER", 1_000_000);
+    writeFileSync(
+      join(claudeHome, "history.jsonl"),
+      [
+        { display: "has transcript prompt one", sessionId: "older" },
+        { display: "orphan prompt number one", sessionId: "orph" },
+        { display: "/clear", sessionId: "orph" },
+        { display: "orphan prompt number two", sessionId: "orph" },
+      ].map((h) => JSON.stringify(h)).join("\n") + "\n",
+    );
     const prompts: string[] = [];
+    // Distinct concept per call so signal ids differ and none overwrite each other.
     const run = vi.fn(async (p: string) => {
       prompts.push(p);
-      return sig;
+      return JSON.stringify([{ concept: `Concept ${prompts.length}`, category: "pattern", why_relevant: "Relevant to the work.", depth_hint: "relied on it", tech: ["HTTP"] }]);
     });
     const r = await backfill({ home, claudeHome, run, out: (s) => outs.push(s) });
     expect(r.failedPush).toBeTruthy();
-    expect(outs).toContain("1/2");
-    expect(outs).toContain("2/2");
-    expect(run).toHaveBeenCalledTimes(2);
-    expect(prompts[1]).toContain("orphan prompt number two");
-    expect(prompts[1]).not.toContain("/clear");
-    expect(prompts[1]).not.toContain("has transcript prompt");
+    expect(r.ok).toBe(true);
+    expect(outs).toContain("3/3");
+    expect(outs).toContain("done: ok=3 skipped=0 error=0 locked=0");
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(prompts[0]).toContain("OLDER");
+    expect(prompts[1]).toContain("NEWER");
+    expect(prompts[2]).toContain("orphan prompt number two");
+    expect(prompts[2]).not.toContain("/clear");
+    expect(prompts[2]).not.toContain("has transcript prompt");
+    const sources = outboxSignals().map((s) => s.source).sort();
+    expect(sources).toEqual(["prompts-only", "session", "session"]);
     const st = loadState(home);
     expect(st.sessions["history:orph"]).toBe(1);
-    expect(st.sessions["history:sess-a"]).toBeUndefined();
-    expect(existsSync(paths(home).outbox)).toBe(true);
-    // re-run: history group skipped
+    expect(st.sessions["history:older"]).toBeUndefined();
     const run2 = vi.fn(async () => sig);
     await backfill({ home, claudeHome, run: run2, out: () => {} });
     expect(run2).not.toHaveBeenCalled();
+  });
+
+  it("does not hide failures: all-rejecting run gives error counts and exit 1", async () => {
+    unreachable();
+    transcript("a", "AAA", 1_000_000);
+    transcript("b", "BBB", 2_000_000);
+    const run = async () => {
+      throw new Error("claude missing");
+    };
+    const code = await main(["backfill"], { ...io(), run });
+    expect(code).toBe(1);
+    expect(outs).toContain("done: ok=0 skipped=0 error=2 locked=0");
+    expect(errs.join("\n")).toMatch(/error=2/);
   });
 });
 

@@ -41,6 +41,7 @@ export async function setup(o: SetupOptions): Promise<string[]> {
   const p = paths(o.home);
   const existing = loadConfig(o.home);
   if (existing && !o.force) {
+    writeFileSync(join(o.home, "cli-path"), o.cliPath + "\n");
     const pub = existsSync(p.key + ".pub") ? readFileSync(p.key + ".pub", "utf8").trim() : "(public key missing; run setup --force)";
     return ["already set up", `machine id: ${existing.machineId}`, `public key: ${pub}`, `terms file: ${p.terms}`];
   }

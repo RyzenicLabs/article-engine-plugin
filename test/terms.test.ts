@@ -87,7 +87,7 @@ describe("loadTerms", () => {
       writeFileSync(f, "PEMS # the project\nc#sharp\n  # only\n");
       expect(loadTerms(f)).toEqual(["PEMS", "c#sharp"]);
     } finally {
-      rmSync(d, { recursive: true, force: true });
+      rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 });
