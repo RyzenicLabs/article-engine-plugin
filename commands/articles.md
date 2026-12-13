@@ -19,8 +19,8 @@ For `status`, `backfill`, `push` and `deny <term...>`, run the command and repor
 
 1. Ask the owner for their personal GitHub no-reply email (like `12345+name@users.noreply.github.com`) and the name to use for commits.
 2. Run setup with the repo fixed:
-   `node "${CLAUDE_PLUGIN_ROOT}/dist/cli.mjs" setup --repo git@github.com:RyzenicLabsDev/article-engine.git --email "<email>" --name "<name>"`
+   `node "${CLAUDE_PLUGIN_ROOT}/dist/cli.mjs" setup --repo git@github.com:RyzenicLabs/article-engine.git --email "<email>" --name "<name>"`
    Setup is safe to re-run: if the machine is already set up it prints "already set up" and changes nothing (`--force` regenerates the identity and key; only use it if the owner asks).
 3. Show the seeded sensitive terms from the terms file path that setup printed. Ask the owner which to add or remove, then edit that file (one term per line) or use `deny <term>`.
-4. Show the public key and tell the owner to add it as a deploy key at https://github.com/RyzenicLabsDev/article-engine/settings/keys/new with **Allow write access** checked.
+4. Show the public key and tell the owner to add it as a deploy key at https://github.com/RyzenicLabs/article-engine/settings/keys/new with **Allow write access** checked.
 5. After the owner confirms, run `push` to verify the key works, then run `status`.

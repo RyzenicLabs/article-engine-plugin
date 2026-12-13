@@ -29,7 +29,7 @@ describe("engineHome", () => {
 describe("config", () => {
   const cfg: Config = {
     machineId: "11111111-2222-3333-4444-555555555555",
-    repoSshUrl: "git@github.com:RyzenicLabsDev/article-engine.git",
+    repoSshUrl: "git@github.com:RyzenicLabs/article-engine.git",
     authorName: "Tester",
     authorEmail: "t@example.com",
     salt: "abc",

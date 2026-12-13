@@ -1,6 +1,6 @@
 {
   "name": "ryzeniclabs",
-  "owner": { "name": "RyzenicLabsDev" },
+  "owner": { "name": "RyzenicLabs" },
   "plugins": [
     {
       "name": "article-engine",

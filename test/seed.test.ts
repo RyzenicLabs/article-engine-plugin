@@ -29,10 +29,10 @@ describe("seedTerms", () => {
   it("extracts org and repo from ssh and https remotes", () => {
     const t = seedTerms({
       ...base,
-      remoteUrls: ["git@github.com:RyzenicLabsDev/lts-demo.git", "https://github.com/Acme/Thing.git"],
+      remoteUrls: ["git@github.com:RyzenicLabs/lts-demo.git", "https://github.com/Acme/Thing.git"],
       projectPaths: [],
     });
-    expect(t).toEqual(expect.arrayContaining(["RyzenicLabsDev", "lts-demo", "Acme", "Thing"]));
+    expect(t).toEqual(expect.arrayContaining(["RyzenicLabs", "lts-demo", "Acme", "Thing"]));
     expect(t).not.toContain("lts-demo.git");
   });
   it("keeps all path parts of azure devops remotes", () => {
