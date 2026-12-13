@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 export function normalize(text: string): string[] {
   return text
     .normalize("NFKC")
+    .replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, "")
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
     .filter((t) => t.length > 0);
@@ -34,6 +35,8 @@ export function denyHashes(salt: string, terms: string[]): string[] {
   return [...set].sort();
 }
 
+const MAX_WINDOW = 6;
+
 /** First term whose token sequence appears contiguously (whole tokens) in text. */
 export function findSensitive(text: string, terms: string[]): string | null {
   const tokens = normalize(text);
@@ -43,6 +46,16 @@ export function findSensitive(text: string, terms: string[]): string | null {
     for (let i = 0; i + t.length <= tokens.length; i++) {
       if (t.every((tok, j) => tokens[i + j] === tok)) return term;
     }
+    // Spacing variants: concatenations must match, over a bounded window.
+    const joined = t.join("");
+    for (let i = 0; i < tokens.length; i++) {
+      let acc = "";
+      for (let n = 0; n < MAX_WINDOW && i + n < tokens.length; n++) {
+        acc += tokens[i + n];
+        if (acc === joined) return term;
+        if (acc.length >= joined.length) break;
+      }
+    }
   }
   return null;
 }
@@ -51,6 +64,6 @@ export function findSensitive(text: string, terms: string[]): string | null {
 export function loadTerms(file: string): string[] {
   return readFileSync(file, "utf8")
     .split(/\r?\n/)
-    .map((l) => l.trim())
+    .map((l) => l.replace(/(^|\s)#.*$/, "").trim())
     .filter((l) => l.length > 0 && !l.startsWith("#"));
 }

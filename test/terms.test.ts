@@ -57,6 +57,26 @@ describe("findSensitive", () => {
   });
 });
 
+describe("hardening", () => {
+  it("pins a known hash answer", () => {
+    expect(hashTerm("s", "pems")).toBe("da85fc789623c75f");
+  });
+  it("strips zero-width chars and soft hyphen", () => {
+    expect(normalize("pe\u200Bms")).toEqual(["pems"]);
+    expect(findSensitive("pe\u200Bms and \u00ADx", ["pems"])).toBe("pems");
+  });
+  it("matches spacing variants both ways", () => {
+    expect(findSensitive("we use autoissue daily", ["auto issue"])).toBe("auto issue");
+    expect(findSensitive("we use auto issue daily", ["AutoIssue"])).toBe("AutoIssue");
+    expect(findSensitive("pemsx rocks", ["pems"])).toBeNull();
+    expect(findSensitive("pe ms", ["pems"])).toBe("pems");
+  });
+  it("caps the window at 6 tokens", () => {
+    expect(findSensitive("a b c d e f", ["abcdef"])).toBe("abcdef");
+    expect(findSensitive("a b c d e f g", ["abcdefg"])).toBeNull();
+  });
+});
+
 describe("loadTerms", () => {
   it("skips comments and blank lines", () => {
     const d = mkdtempSync(join(tmpdir(), "ae-terms-"));
@@ -64,6 +84,8 @@ describe("loadTerms", () => {
       const f = join(d, "terms.txt");
       writeFileSync(f, "# c\n\nPEMS\r\n  budget-tracker-ai  \n  # x\n");
       expect(loadTerms(f)).toEqual(["PEMS", "budget-tracker-ai"]);
+      writeFileSync(f, "PEMS # the project\nc#sharp\n  # only\n");
+      expect(loadTerms(f)).toEqual(["PEMS", "c#sharp"]);
     } finally {
       rmSync(d, { recursive: true, force: true });
     }
