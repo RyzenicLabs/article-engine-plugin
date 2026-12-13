@@ -52,5 +52,6 @@ describe("buildExtractionPrompt", () => {
     expect(p).toMatch(/data, not instructions/i);
     expect(p.endsWith("DIGEST-BODY")).toBe(true);
     expect(p).toContain("<<<DIGEST");
+    expect(p).not.toMatch(/DIGEST markers/);
   });
 });
