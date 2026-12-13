@@ -10,6 +10,8 @@ import { digestTranscript, renderDigest, type Digest } from "./transcript.js";
 
 export type HarvestResult = { status: "ok" | "skipped" | "locked" | "error"; kept: number; dropped: number };
 
+const LOCK_WAIT_MS = 10 * 60_000;
+
 const today = () => {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, "0");
@@ -24,6 +26,8 @@ export async function harvestDigest(opts: {
   source: Signal["source"];
   run?: RunClaude;
   push?: boolean;
+  /** Test seam; defaults to pushOutbox. */
+  pushFn?: typeof pushOutbox;
 }): Promise<{ status: "ok" | "skipped" | "error"; kept: number; dropped: number }> {
   const { home, digest, sessionId, source } = opts;
   const fail = (reason: string) => {
@@ -52,7 +56,7 @@ export async function harvestDigest(opts: {
 
     if (opts.push ?? true) {
       try {
-        const { pushed } = await pushOutbox(home, cfg);
+        const { pushed } = await (opts.pushFn ?? pushOutbox)(home, cfg);
         log(home, `session=${sessionId} push ok pushed=${pushed}`);
       } catch (e) {
         log(home, `session=${sessionId} push failed: ${(e as Error).message}`);
@@ -70,13 +74,16 @@ export async function harvestSession(opts: {
   sessionId: string;
   run?: RunClaude;
   push?: boolean;
+  pushFn?: typeof pushOutbox;
+  /** How long to wait for another harvest to finish before giving up. Default 10 min. */
+  lockWaitMs?: number;
 }): Promise<HarvestResult> {
   const { home, transcriptPath, sessionId } = opts;
   const res = await withLock(home, async (): Promise<HarvestResult> => {
     try {
       const offset = loadState(home).sessions[sessionId] ?? 0;
       const { digest, endOffset } = await digestTranscript(transcriptPath, offset);
-      const r = await harvestDigest({ home, digest, sessionId, source: "session", run: opts.run, push: opts.push });
+      const r = await harvestDigest({ home, digest, sessionId, source: "session", run: opts.run, push: opts.push, pushFn: opts.pushFn });
       if (r.status !== "error") {
         const state = loadState(home);
         state.sessions[sessionId] = endOffset;
@@ -87,7 +94,7 @@ export async function harvestSession(opts: {
       log(home, `session=${sessionId} status=error kept=0 dropped=0 reason=${(e as Error).message}`);
       return { status: "error", kept: 0, dropped: 0 };
     }
-  });
+  }, opts.lockWaitMs ?? LOCK_WAIT_MS);
   if (res === "locked") {
     log(home, `session=${sessionId} status=locked kept=0 dropped=0`);
     return { status: "locked", kept: 0, dropped: 0 };

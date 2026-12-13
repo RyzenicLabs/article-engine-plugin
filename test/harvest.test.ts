@@ -53,7 +53,23 @@ describe("harvestSession", () => {
     const r = await harvestSession({ home, transcriptPath: tpath, sessionId: "s1", push: false, run: async () => "Sure! Here are signals." });
     expect(r.status).toBe("error");
     expect(loadState(home).sessions.s1).toBeUndefined();
-    expect(logText()).toContain("error");
+    expect(logText()).toMatch(/status=error .*reason=ParseError/);
+  });
+
+  it("releases the lock after an error", async () => {
+    writeFileSync(tpath, userLine("a") + userLine("b"));
+    const r = await harvestSession({ home, transcriptPath: tpath, sessionId: "s1", push: false, run: async () => "prose" });
+    expect(r.status).toBe("error");
+    expect(existsSync(paths(home).lock)).toBe(false);
+  });
+
+  it("logs a push failure and keeps status ok", async () => {
+    writeFileSync(tpath, userLine("a") + userLine("b"));
+    const pushFn = async () => { throw new Error("offline"); };
+    const r = await harvestSession({ home, transcriptPath: tpath, sessionId: "s1", run: async () => JSON.stringify([good("Backoff")]), pushFn });
+    expect(r.status).toBe("ok");
+    expect(logText()).toContain("push failed: offline");
+    expect(loadState(home).sessions.s1).toBe(statSync(tpath).size);
   });
 
   it("errors with 'no config' when config is missing", async () => {
@@ -68,7 +84,7 @@ describe("harvestSession", () => {
     writeFileSync(tpath, userLine("a") + userLine("b"));
     let inner: Awaited<ReturnType<typeof harvestSession>> | undefined;
     const run = async () => {
-      inner = await harvestSession({ home, transcriptPath: tpath, sessionId: "s1", push: false, run: async () => "[]" });
+      inner = await harvestSession({ home, transcriptPath: tpath, sessionId: "s1", push: false, run: async () => "[]", lockWaitMs: 0 });
       return "[]";
     };
     const r = await harvestSession({ home, transcriptPath: tpath, sessionId: "s1", push: false, run });
@@ -111,6 +127,46 @@ describe("withLock / state / log", () => {
   it("releases the lock when fn throws", async () => {
     await expect(withLock(home, async () => { throw new Error("x"); })).rejects.toThrow("x");
     expect(existsSync(paths(home).lock)).toBe(false);
+  });
+  it("a slow holder whose lock was taken over does not delete the new owner's lock", async () => {
+    const lock = paths(home).lock;
+    const r = await withLock(home, async () => {
+      rmSync(lock);
+      writeFileSync(lock, "someone-else-token");
+      return "ran";
+    });
+    expect(r).toBe("ran");
+    expect(readFileSync(lock, "utf8")).toBe("someone-else-token");
+  });
+  it("two contenders on a stale lock end with exactly one owner", async () => {
+    const lock = paths(home).lock;
+    writeFileSync(lock, "old");
+    const old = new Date(Date.now() - 11 * 60_000);
+    utimesSync(lock, old, old);
+    let running = 0, maxRunning = 0;
+    const fn = async () => {
+      running++; maxRunning = Math.max(maxRunning, running);
+      await new Promise((r) => setTimeout(r, 100));
+      running--;
+      return "ran";
+    };
+    const res = await Promise.all([withLock(home, fn), withLock(home, fn)]);
+    expect(res.filter((x) => x === "ran")).toHaveLength(1);
+    expect(res.filter((x) => x === "locked")).toHaveLength(1);
+    expect(maxRunning).toBe(1);
+  });
+  it("waits for a held lock when waitMs is given", async () => {
+    const first = withLock(home, async () => { await new Promise((r) => setTimeout(r, 300)); return "a"; });
+    await new Promise((r) => setTimeout(r, 20));
+    const second = await withLock(home, async () => "b", 3000);
+    expect(second).toBe("b");
+    expect(await first).toBe("a");
+  });
+  it("returns locked after waitMs elapses", async () => {
+    const first = withLock(home, async () => { await new Promise((r) => setTimeout(r, 1500)); return "a"; });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(await withLock(home, async () => "b", 200)).toBe("locked");
+    await first;
   });
   it("loadState tolerates missing/corrupt files; saveState round-trips", () => {
     expect(loadState(home)).toEqual({ sessions: {} });
