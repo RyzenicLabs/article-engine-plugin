@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -36,7 +36,17 @@ export function loadConfig(home: string): Config | null {
   }
 }
 
+/** Creates the home dir owner-only (0700; best-effort, ignored on Windows). */
+export function ensureHome(home: string): void {
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+}
+
+/** Atomic (temp file + rename) and owner-only (0600): the config holds the salt. */
 export function saveConfig(home: string, c: Config): void {
-  mkdirSync(home, { recursive: true });
-  writeFileSync(paths(home).config, JSON.stringify(c, null, 2) + "\n");
+  ensureHome(home);
+  const file = paths(home).config;
+  const tmp = `${file}.${process.pid}.tmp`;
+  rmSync(tmp, { force: true });
+  writeFileSync(tmp, JSON.stringify(c, null, 2) + "\n", { mode: 0o600 });
+  renameSync(tmp, file);
 }

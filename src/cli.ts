@@ -1,18 +1,19 @@
 import { spawn as nodeSpawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { backfill } from "./backfill.js";
-import { engineHome, loadConfig, paths } from "./config.js";
+import { engineHome, ensureHome, loadConfig, paths } from "./config.js";
 import type { RunClaude } from "./extract.js";
 import { harvestSession } from "./harvest.js";
-import { loadState } from "./state.js";
-import { ensureClone, pushOutbox } from "./sync.js";
+import { loadState, withLock } from "./state.js";
+import { pushOutbox } from "./sync.js";
 import { setup } from "./setup.js";
 
 const VERSION = "0.1.0";
 const STDIN_CAP_MS = 2000;
+const LOCK_WAIT_MS = 10 * 60_000;
 
 export type Deps = {
   home?: string;
@@ -125,7 +126,7 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
         return 0;
       case "deny": {
         if (args.length === 0) throw new Error("deny requires at least one term");
-        mkdirSync(home, { recursive: true });
+        ensureHome(home);
         const f = paths(home).terms;
         const cur = existsSync(f) ? readFileSync(f, "utf8") : "";
         const prefix = cur !== "" && !cur.endsWith("\n") ? "\n" : "";
@@ -139,9 +140,10 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
       case "push": {
         const cfg = loadConfig(home);
         if (!cfg) throw new Error("not set up; run setup first");
-        await ensureClone(home, cfg);
-        const { pushed } = await pushOutbox(home, cfg);
-        out(`pushed ${pushed}`);
+        // All git use on the shared clone is serialized under the harvest lock.
+        const r = await withLock(home, () => pushOutbox(home, cfg), LOCK_WAIT_MS);
+        if (r === "locked") throw new Error("another harvest still holds the lock; try push again later");
+        out(`pushed ${r.pushed}`);
         return 0;
       }
       case "backfill": {
@@ -170,5 +172,8 @@ function isEntry(): boolean {
 }
 
 if (isEntry()) {
-  main(process.argv.slice(2)).then((c) => process.exit(c));
+  // exitCode, not exit(): lets piped stdout/stderr flush before the process ends.
+  main(process.argv.slice(2)).then((c) => {
+    process.exitCode = c;
+  });
 }

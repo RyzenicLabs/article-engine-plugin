@@ -6,7 +6,7 @@ import { runClaude, type RunClaude } from "./extract.js";
 import { harvestDigest, harvestSession } from "./harvest.js";
 import { log } from "./log.js";
 import { loadState, saveState, withLock } from "./state.js";
-import { ensureClone, pushOutbox } from "./sync.js";
+import { pushOutbox } from "./sync.js";
 import type { Digest } from "./transcript.js";
 
 export type Tally = { ok: number; skipped: number; error: number; locked: number };
@@ -106,9 +106,10 @@ export async function backfill(o: {
   const cfg = loadConfig(home);
   if (!cfg) return { failedPush: "no config", tally, ok };
   try {
-    await ensureClone(home, cfg);
-    const { pushed } = await pushOutbox(home, cfg);
-    out(`pushed ${pushed}`);
+    // Runs after every per-item lock above is released, so taking the lock here cannot self-deadlock.
+    const r = await withLock(home, () => pushOutbox(home, cfg), LOCK_WAIT_MS);
+    if (r === "locked") throw new Error("another harvest still holds the lock");
+    out(`pushed ${r.pushed}`);
     return { failedPush: null, tally, ok };
   } catch (e) {
     const msg = (e as Error).message;

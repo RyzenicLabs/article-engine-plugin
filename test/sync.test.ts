@@ -7,7 +7,7 @@ import type { Config } from "../src/config.js";
 import { paths } from "../src/config.js";
 import type { Signal } from "../src/extract.js";
 import { denyHashes } from "../src/terms.js";
-import { ensureClone, pushOutbox, writeOutbox } from "../src/sync.js";
+import { ensureClone, gitEnv, pushOutbox, writeOutbox } from "../src/sync.js";
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8", windowsHide: true }).trim();
@@ -70,12 +70,57 @@ describe("sync", () => {
     expect(git(p.repo, "config", "--local", "user.name")).toBe("Tester");
     expect(git(p.repo, "config", "--local", "user.email")).toBe("t@x.test");
     const key = p.key.replace(/\\/g, "/");
+    const kh = join(home, "known_hosts").replace(/\\/g, "/");
     expect(git(p.repo, "config", "--local", "core.sshCommand")).toBe(
-      `ssh -i "${key}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o BatchMode=yes`,
+      `ssh -F none -i "${key}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="${kh}" -o BatchMode=yes`,
     );
     await ensureClone(home, { ...cfg, authorName: "Other" });
     expect(git(p.repo, "config", "--local", "user.name")).toBe("Other");
     expect(globalConfig()).toBe(before);
+  });
+
+  it("gitEnv strips inherited GIT_* and askpass vars and pins an empty global config", () => {
+    const saved = { ...process.env };
+    try {
+      Object.assign(process.env, {
+        GIT_SSH_COMMAND: "ssh -i /work/key", GIT_SSH: "plink", GIT_DIR: "/elsewhere", GIT_WORK_TREE: "/wt",
+        GIT_INDEX_FILE: "/idx", GIT_ASKPASS: "gcm", SSH_ASKPASS: "askpass", GIT_CONFIG_PARAMETERS: "'core.x=y'",
+        KEEP_ME: "1",
+      });
+      const env = gitEnv(home);
+      const leaked = Object.keys(env).filter((k) => /^GIT_/i.test(k) && !["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT"].includes(k));
+      expect(leaked).toEqual([]);
+      expect(env.SSH_ASKPASS).toBeUndefined();
+      expect(env.KEEP_ME).toBe("1");
+      expect(env.GIT_CONFIG_GLOBAL).toBe(join(home, "gitconfig-empty"));
+      expect(env.GIT_CONFIG_NOSYSTEM).toBe("1");
+      expect(env.GIT_TERMINAL_PROMPT).toBe("0");
+      expect(readFileSync(join(home, "gitconfig-empty"), "utf8")).toBe("");
+    } finally {
+      for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+      Object.assign(process.env, saved);
+    }
+  });
+
+  it("ignores the user's global url.insteadOf and inherited GIT_DIR / GIT_SSH_COMMAND", async () => {
+    // A global rewrite that would send the clone somewhere that does not exist.
+    execFileSync("git", ["config", "--file", process.env.GIT_CONFIG_GLOBAL!, `url.${join(tmp, "nowhere.git")}.insteadOf`, bare]);
+    const saved = { ...process.env };
+    try {
+      process.env.GIT_DIR = join(tmp, "not-a-repo");
+      process.env.GIT_SSH_COMMAND = "definitely-not-ssh";
+      await ensureClone(home, cfg);
+      writeOutbox(home, [sig("i1")]);
+      expect(await pushOutbox(home, cfg)).toEqual({ pushed: 1 });
+    } finally {
+      for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+      Object.assign(process.env, saved);
+      writeFileSync(process.env.GIT_CONFIG_GLOBAL!, "");
+    }
+    const repo = paths(home).repo;
+    expect(git(repo, "config", "--local", "remote.origin.url")).toBe(bare);
+    expect(readFileSync(join(repo, ".git", "config"), "utf8")).not.toContain("nowhere");
+    expect(git(bare, "ls-tree", "-r", "--name-only", "main").split(/\r?\n/)).toContain("signals/m1/i1.json");
   });
 
   it("pushOutbox pushes signals and denyhashes, then empties the outbox", async () => {
@@ -202,6 +247,28 @@ describe("sync", () => {
     writeOutbox(home, [sig("a1")]);
     expect(await pushOutbox(home, cfg)).toEqual({ pushed: 0 });
     expect(readdirSync(paths(home).outbox)).toEqual([]);
+  });
+
+  it("re-gates queued signals against the current terms file before pushing", async () => {
+    await ensureClone(home, cfg);
+    writeOutbox(home, [{ ...sig("q1"), concept: "Billing for Contoso tenants" }, sig("q2")]);
+    writeFileSync(paths(home).terms, "# header\ncontoso\n");
+    expect(await pushOutbox(home, cfg)).toEqual({ pushed: 1 });
+    expect(readdirSync(paths(home).outbox)).toEqual([]);
+    const check = join(tmp, "check");
+    git(tmp, "clone", bare, check);
+    expect(readdirSync(join(check, "signals", "m1"))).toEqual(["q2.json"]);
+    const logText = readFileSync(paths(home).log, "utf8");
+    expect(logText).toMatch(/push dropped .*q1:term:contoso/);
+  });
+
+  it("drops an unparseable outbox file instead of pushing it", async () => {
+    await ensureClone(home, cfg);
+    mkdirSync(paths(home).outbox, { recursive: true });
+    writeFileSync(join(paths(home).outbox, "bad.json"), "{not json");
+    expect(await pushOutbox(home, cfg)).toEqual({ pushed: 0 });
+    expect(readdirSync(paths(home).outbox)).toEqual([]);
+    expect(readFileSync(paths(home).log, "utf8")).toMatch(/push dropped .*bad:unparseable/);
   });
 
   it("retries the push when the remote advances after the pull", async () => {

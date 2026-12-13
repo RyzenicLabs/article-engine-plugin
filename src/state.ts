@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { paths } from "./config.js";
+import { closeSync, existsSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { ensureHome, paths } from "./config.js";
 
 export type State = { sessions: Record<string, number> };
 
@@ -17,7 +17,7 @@ export function loadState(home: string): State {
 }
 
 export function saveState(home: string, s: State): void {
-  mkdirSync(home, { recursive: true });
+  ensureHome(home);
   const file = paths(home).state;
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(s, null, 2) + "\n");
@@ -76,7 +76,7 @@ function release(lock: string, token: string): void {
 const POLL_MS = 1000;
 
 export async function withLock<T>(home: string, fn: () => Promise<T>, waitMs = 0): Promise<T | "locked"> {
-  mkdirSync(home, { recursive: true });
+  ensureHome(home);
   const lock = paths(home).lock;
   const token = randomUUID();
   const deadline = Date.now() + waitMs;

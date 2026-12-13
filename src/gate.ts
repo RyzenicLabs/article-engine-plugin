@@ -36,11 +36,29 @@ function contentFields(s: Signal): unknown[] {
   return [s.concept, s.category, s.why_relevant, s.depth_hint, ...(Array.isArray(s.tech) ? s.tech : [s.tech])];
 }
 
+// Upper bounds on field size. Longer fields could carry verbatim transcript text: drop, never truncate.
+const MAX_LEN = { concept: 120, category: 60, why_relevant: 300, depth_hint: 200 } as const;
+const MAX_TECH = 8;
+const MAX_TECH_LEN = 40;
+const NEWLINE = /[\r\n\u2028\u2029]/;
+
+function shapeReason(s: Signal, texts: string[]): string | null {
+  if (texts.some((t) => NEWLINE.test(t))) return "multiline";
+  for (const f of Object.keys(MAX_LEN) as (keyof typeof MAX_LEN)[]) {
+    if ((s[f] as string).length > MAX_LEN[f]) return `too-long:${f}`;
+  }
+  const tech = Array.isArray(s.tech) ? s.tech : [s.tech];
+  if (tech.length > MAX_TECH || tech.some((t) => (t as string).length > MAX_TECH_LEN)) return "too-long:tech";
+  return null;
+}
+
 function reasonFor(s: Signal, terms: string[]): string | null {
   const fields = contentFields(s);
   // Fail closed: a non-string content field is never skipped.
   if (!fields.every((f) => typeof f === "string")) return "invalid-field";
   const texts = fields as string[];
+  const shape = shapeReason(s, texts);
+  if (shape) return shape;
   for (const f of texts) {
     const term = findSensitive(f, terms);
     // The reason names the term. Reasons are only logged locally, never pushed.

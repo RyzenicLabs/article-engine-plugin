@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "node
 import { hostname, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { loadConfig, paths, saveConfig } from "./config.js";
-import { collectProjectPaths, remoteUrlsFor, seedTerms } from "./seed.js";
+import { collectSeedPaths, remoteUrlsFor, seedTerms } from "./seed.js";
 
 export type SetupOptions = {
   home: string;
@@ -48,7 +48,7 @@ export async function setup(o: SetupOptions): Promise<string[]> {
   if (!o.repo || !o.email || !o.name) throw new Error("setup requires --repo <sshUrl> --email <email> --name <name>");
 
   const machineId = randomUUID();
-  mkdirSync(dirname(p.key), { recursive: true });
+  mkdirSync(dirname(p.key), { recursive: true, mode: 0o700 });
   rmSync(p.key, { force: true });
   rmSync(p.key + ".pub", { force: true });
   await keygen(p.key, `article-engine-${machineId.slice(0, 8)}`);
@@ -63,8 +63,14 @@ export async function setup(o: SetupOptions): Promise<string[]> {
   });
 
   if (!existsSync(p.terms)) {
-    const projectPaths = await collectProjectPaths(o.claudeHome);
-    const terms = seedTerms({ projectPaths, remoteUrls: remoteUrlsFor(projectPaths), hostname: hostname(), username: userInfo().username });
+    const { projectPaths, filePaths } = await collectSeedPaths(o.claudeHome);
+    const terms = seedTerms({
+      projectPaths,
+      filePaths,
+      remoteUrls: remoteUrlsFor(projectPaths),
+      hostname: hostname(),
+      username: userInfo().username,
+    });
     writeFileSync(p.terms, [...TERMS_HEADER, ...terms].join("\n") + "\n");
   }
   writeFileSync(join(o.home, "cli-path"), o.cliPath + "\n");

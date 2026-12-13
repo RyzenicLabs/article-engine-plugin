@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -39,6 +39,26 @@ describe("config", () => {
     const home = join(tmp, "nested", "home");
     saveConfig(home, cfg);
     expect(loadConfig(home)).toEqual(cfg);
+  });
+  it("writes config.json atomically, leaving no temp file, and overwrites", () => {
+    const home = join(tmp, "h");
+    saveConfig(home, cfg);
+    saveConfig(home, { ...cfg, model: "sonnet" });
+    expect(loadConfig(home)!.model).toBe("sonnet");
+    expect(readdirSync(home)).toEqual(["config.json"]);
+  });
+  it("replaces config.json via rename, not an in-place rewrite", () => {
+    const home = join(tmp, "h2");
+    saveConfig(home, cfg);
+    const before = statSync(join(home, "config.json"), { bigint: true }).ino;
+    saveConfig(home, cfg);
+    expect(statSync(join(home, "config.json"), { bigint: true }).ino).not.toBe(before);
+  });
+  it.skipIf(process.platform === "win32")("creates home 0700 and config.json 0600", () => {
+    const home = join(tmp, "h3");
+    saveConfig(home, cfg);
+    expect(statSync(home).mode & 0o777).toBe(0o700);
+    expect(statSync(join(home, "config.json")).mode & 0o777).toBe(0o600);
   });
   it("returns null for an empty dir", () => {
     expect(loadConfig(tmp)).toBeNull();

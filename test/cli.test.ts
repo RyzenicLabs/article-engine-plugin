@@ -72,6 +72,9 @@ describe("setup", () => {
   it("creates config, key, terms and cli-path, prints pubkey", async () => {
     mkdirSync(join(claudeHome, "projects"), { recursive: true });
     writeFileSync(join(claudeHome, "history.jsonl"), JSON.stringify({ display: "hi", project: "C:\\dev\\acmewidgets", sessionId: "q" }) + "\n");
+    mkdirSync(join(claudeHome, "projects", "p1"));
+    const toolUse = { type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: "C:\\w\\Globex.Payments.Api\\Startup.cs" } }] } };
+    writeFileSync(join(claudeHome, "projects", "p1", "s.jsonl"), JSON.stringify(toolUse) + "\n");
     expect(await main(args, { ...io(), cliPath: "/abs/cli.mjs" })).toBe(0);
     const c = loadConfig(home)!;
     expect(c.machineId).toMatch(/^[0-9a-f-]{36}$/);
@@ -84,6 +87,7 @@ describe("setup", () => {
     const terms = readFileSync(p.terms, "utf8");
     expect(terms.startsWith("#")).toBe(true);
     expect(terms).toContain("acmewidgets");
+    expect(terms.split(/\r?\n/)).toEqual(expect.arrayContaining(["Globex", "Globex.Payments"]));
     expect(readFileSync(join(home, "cli-path"), "utf8").trim()).toBe("/abs/cli.mjs");
   });
   it("is idempotent and --force regenerates", async () => {
@@ -145,6 +149,24 @@ describe("deny / status / errors", () => {
     expect(errs.join("")).toMatch(/not set up/);
     expect(await main(["nope"], io())).toBe(1);
   });
+});
+
+describe("push", () => {
+  it("waits for a held harvest lock before touching the clone", async () => {
+    const bare = join(home, "remote.git");
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare], { windowsHide: true });
+    saveConfig(home, { ...cfg, repoSshUrl: bare });
+    writeFileSync(paths(home).lock, "someone-else\n1 now\n");
+    let settled = false;
+    const p = main(["push"], io()).then((c) => ((settled = true), c));
+    await new Promise((r) => setTimeout(r, 2500));
+    expect(settled).toBe(false);
+    expect(existsSync(paths(home).repo)).toBe(false);
+    rmSync(paths(home).lock);
+    expect(await p).toBe(0);
+    expect(outs).toContain("pushed 0");
+    expect(existsSync(paths(home).lock)).toBe(false);
+  }, 60_000);
 });
 
 describe("backfill", () => {

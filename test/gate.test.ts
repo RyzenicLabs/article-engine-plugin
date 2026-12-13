@@ -125,3 +125,32 @@ describe("gateSignals", () => {
     expect(gateSignals([sig({ concept: "use react@18 and bob@devbox" })], []).dropped).toEqual([{ id: "s1", reason: "pattern:local-email" }]);
   });
 });
+
+describe("gateSignals shape limits", () => {
+  const x = (n: number) => "a".repeat(n);
+  it.each([
+    ["concept", 120],
+    ["category", 60],
+    ["why_relevant", 300],
+    ["depth_hint", 200],
+  ] as const)("%s: keeps at %i chars, drops one over with too-long", (f, max) => {
+    expect(gateSignals([sig({ [f]: x(max) })], []).kept).toHaveLength(1);
+    const r = gateSignals([sig({ [f]: x(max + 1) })], []);
+    expect(r.kept).toEqual([]);
+    expect(r.dropped).toEqual([{ id: "s1", reason: `too-long:${f}` }]);
+  });
+  it("tech: at most 8 entries of at most 40 chars", () => {
+    expect(gateSignals([sig({ tech: Array.from({ length: 8 }, (_, i) => `t${i}`) })], []).kept).toHaveLength(1);
+    expect(gateSignals([sig({ tech: [x(40)] })], []).kept).toHaveLength(1);
+    expect(gateSignals([sig({ tech: Array.from({ length: 9 }, (_, i) => `t${i}`) })], []).dropped).toEqual([{ id: "s1", reason: "too-long:tech" }]);
+    expect(gateSignals([sig({ tech: ["ok", x(41)] })], []).dropped).toEqual([{ id: "s1", reason: "too-long:tech" }]);
+  });
+  it.each(["concept", "category", "why_relevant", "depth_hint"] as const)("drops %s containing a newline as multiline", (f) => {
+    for (const nl of ["a\nb", "a\r\nb", "a\rb"]) {
+      expect(gateSignals([sig({ [f]: nl })], []).dropped).toEqual([{ id: "s1", reason: "multiline" }]);
+    }
+  });
+  it("drops a tech entry containing a newline as multiline", () => {
+    expect(gateSignals([sig({ tech: ["react\nvue"] })], []).dropped).toEqual([{ id: "s1", reason: "multiline" }]);
+  });
+});

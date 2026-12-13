@@ -9,7 +9,7 @@ import { paths } from "./config.js";
 export function log(home: string, msg: string): void {
   try {
     const file = paths(home).log;
-    mkdirSync(dirname(file), { recursive: true });
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     appendFileSync(file, `${new Date().toISOString()} ${msg.replace(/\r?\n/g, " ")}\n`);
   } catch {
     /* logging must never break a harvest */
