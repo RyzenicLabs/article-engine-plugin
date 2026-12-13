@@ -192,6 +192,15 @@ describe("bounds and offset edge cases", () => {
     expect(JSON.stringify(digest)).not.toContain("hunter2");
   });
 
+  it("handles quoted env values and rejects odd first tokens", async () => {
+    const f = join(tmp, "quote.jsonl");
+    const rec = (command: string) =>
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command } }] } });
+    writeFileSync(f, [rec('PASS="a b" npm test'), rec("X='p q' Y=z git status"), rec('"weird token" arg')].join("\n") + "\n");
+    const { digest } = await digestTranscript(f);
+    expect(digest.tools).toEqual({ Bash: 3, "bash:npm": 1, "bash:git": 1 });
+  });
+
   it("returns empty digest and size when fromOffset exceeds file size", async () => {
     const size = statSync(fixture).size;
     const r = await digestTranscript(fixture, size + 1000);

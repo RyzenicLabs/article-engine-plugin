@@ -25,11 +25,11 @@ function cleanPrompt(s: string): string {
 }
 
 function firstToken(command: string): string | null {
-  const word = command.trim().split(/\s+/).find((w) => !w.includes("=")) ?? "";
+  const tokens = command.match(/(?:"[^"]*"|'[^']*'|\S)+/g) ?? [];
+  const word = tokens.find((w) => !w.includes("=")) ?? "";
   const stripped = word.replace(/^["']+|["']+$/g, "");
   const base = stripped.slice(Math.max(stripped.lastIndexOf("/"), stripped.lastIndexOf("\\")) + 1).toLowerCase();
-  if (!base || /[\\/]/.test(base)) return null;
-  return base;
+  return /^[a-z0-9][a-z0-9._+-]{0,39}$/.test(base) ? base : null;
 }
 
 function extensionOf(p: string): string | null {
