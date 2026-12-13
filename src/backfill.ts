@@ -1,0 +1,106 @@
+import { createReadStream, existsSync, readdirSync, statSync } from "node:fs";
+import { createInterface } from "node:readline";
+import { basename, join } from "node:path";
+import { loadConfig } from "./config.js";
+import { runClaude, type RunClaude } from "./extract.js";
+import { harvestDigest, harvestSession } from "./harvest.js";
+import { log } from "./log.js";
+import { loadState, saveState, withLock } from "./state.js";
+import { ensureClone, pushOutbox } from "./sync.js";
+import type { Digest } from "./transcript.js";
+
+const LOCK_WAIT_MS = 10 * 60_000;
+
+function transcripts(claudeHome: string): { file: string; mtime: number }[] {
+  const root = join(claudeHome, "projects");
+  const out: { file: string; mtime: number }[] = [];
+  if (!existsSync(root)) return out;
+  for (const d of readdirSync(root)) {
+    let files: string[] = [];
+    try {
+      files = readdirSync(join(root, d)).filter((f) => f.endsWith(".jsonl"));
+    } catch {
+      continue;
+    }
+    for (const f of files) {
+      const file = join(root, d, f);
+      try {
+        out.push({ file, mtime: statSync(file).mtimeMs });
+      } catch {
+        /* vanished */
+      }
+    }
+  }
+  return out.sort((a, b) => a.mtime - b.mtime);
+}
+
+async function historyGroups(claudeHome: string, skip: Set<string>): Promise<Map<string, string[]>> {
+  const groups = new Map<string, string[]>();
+  const file = join(claudeHome, "history.jsonl");
+  if (!existsSync(file)) return groups;
+  const rl = createInterface({ input: createReadStream(file, { encoding: "utf8" }), crlfDelay: Infinity });
+  for await (const line of rl) {
+    try {
+      const e = JSON.parse(line) as { display?: unknown; sessionId?: unknown };
+      if (typeof e.sessionId !== "string" || typeof e.display !== "string" || skip.has(e.sessionId)) continue;
+      const d = e.display.trim();
+      if (!d || d.startsWith("/")) continue;
+      (groups.get(e.sessionId) ?? groups.set(e.sessionId, []).get(e.sessionId)!).push(d);
+    } catch {
+      /* skip malformed line */
+    }
+  }
+  return groups;
+}
+
+export async function backfill(o: {
+  home: string;
+  claudeHome: string;
+  run?: RunClaude;
+  out: (s: string) => void;
+}): Promise<{ failedPush: string | null }> {
+  const { home, claudeHome, out } = o;
+  const run = o.run ?? runClaude;
+  const files = transcripts(claudeHome);
+  const stems = new Set(files.map((f) => basename(f.file, ".jsonl")));
+  const groups = [...(await historyGroups(claudeHome, stems))].filter(([id]) => loadState(home).sessions[`history:${id}`] === undefined);
+  const total = files.length + groups.length;
+  let n = 0;
+
+  for (const f of files) {
+    await harvestSession({ home, transcriptPath: f.file, sessionId: basename(f.file, ".jsonl"), run, push: false });
+    out(`${++n}/${total}`);
+  }
+
+  for (const [id, prompts] of groups) {
+    const digest: Digest = { sessionId: id, title: null, userPrompts: prompts, assistantText: [], tools: {}, extensions: [] };
+    const res = await withLock(
+      home,
+      async () => {
+        const r = await harvestDigest({ home, digest, sessionId: id, source: "prompts-only", run, push: false });
+        if (r.status !== "error") {
+          const state = loadState(home);
+          state.sessions[`history:${id}`] = 1;
+          saveState(home, state);
+        }
+        return r;
+      },
+      LOCK_WAIT_MS,
+    );
+    if (res === "locked") log(home, `session=history:${id} status=locked`);
+    out(`${++n}/${total}`);
+  }
+
+  const cfg = loadConfig(home);
+  if (!cfg) return { failedPush: "no config" };
+  try {
+    await ensureClone(home, cfg);
+    const { pushed } = await pushOutbox(home, cfg);
+    out(`pushed ${pushed}`);
+    return { failedPush: null };
+  } catch (e) {
+    const msg = (e as Error).message;
+    log(home, `backfill push failed: ${msg}`);
+    return { failedPush: msg };
+  }
+}
