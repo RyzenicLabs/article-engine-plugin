@@ -1,0 +1,11 @@
+{
+  "name": "ryzeniclabs",
+  "owner": { "name": "RyzenicLabsDev" },
+  "plugins": [
+    {
+      "name": "article-engine",
+      "source": "./",
+      "description": "Harvests concept signals from Claude Code sessions for the Article Engine"
+    }
+  ]
+}

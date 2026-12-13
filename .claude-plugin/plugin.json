@@ -1,0 +1,5 @@
+{
+  "name": "article-engine",
+  "version": "0.1.0",
+  "description": "Harvests concept signals from Claude Code sessions for the Article Engine"
+}
