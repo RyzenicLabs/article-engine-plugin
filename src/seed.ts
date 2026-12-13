@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { createReadStream } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -8,7 +7,7 @@ import { normalize } from "./terms.js";
 
 const STOPLIST = new Set(
   ("src dev repos app apps api web server client test tests docs users home main lib packages " +
-    "solution code projects mywork desktop documents").split(" "),
+    "_git solution code projects mywork desktop documents").split(" "),
 );
 
 function keep(term: string): boolean {
@@ -31,9 +30,8 @@ function fromPath(p: string): string[] {
 function fromRemote(url: string): string[] {
   let rest = url.trim().replace(/\.git\/?$/i, "").replace(/\/+$/, "");
   rest = rest.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*\//i, ""); // scheme://host/
-  rest = rest.replace(/^[^@/]+@[^:/]+:/, ""); // user@host:
-  const parts = rest.split("/").filter((s) => s.length > 0);
-  return parts.slice(-2);
+  rest = rest.replace(/^(?:[^@/:]+@)?[^@/:]+:(?!\/)/, ""); // [user@]host:
+  return rest.split("/").filter((s) => s.length > 0).flatMap((s) => (s.includes(".") ? [s, ...s.split(".")] : [s]));
 }
 
 export function seedTerms(input: {
@@ -120,6 +118,7 @@ export function remoteUrlsFor(paths: string[]): string[] {
     try {
       const out = execFileSync("git", ["-C", p, "remote", "-v"], {
         encoding: "utf8",
+        timeout: 5000,
         stdio: ["ignore", "pipe", "ignore"],
       });
       for (const line of out.split(/\r?\n/)) {

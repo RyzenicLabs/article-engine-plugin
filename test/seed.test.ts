@@ -35,6 +35,22 @@ describe("seedTerms", () => {
     expect(t).toEqual(expect.arrayContaining(["RyzenicLabsDev", "lts-demo", "Acme", "Thing"]));
     expect(t).not.toContain("lts-demo.git");
   });
+  it("keeps all path parts of azure devops remotes", () => {
+    for (const u of ["https://dev.azure.com/AcmeOrg/Payments/_git/Gateway.Api", "https://user@dev.azure.com/AcmeOrg/Payments/_git/Gateway.Api"]) {
+      const t = seedTerms({ ...base, remoteUrls: [u], projectPaths: [] });
+      expect(t).toEqual(expect.arrayContaining(["AcmeOrg", "Payments", "Gateway.Api", "Gateway"]));
+      expect(t).not.toContain("_git");
+    }
+  });
+  it("keeps gitlab subgroups", () => {
+    const t = seedTerms({ ...base, remoteUrls: ["git@gitlab.com:group/sub/repo.git"], projectPaths: [] });
+    expect(t).toEqual(expect.arrayContaining(["group", "sub", "repo"]));
+  });
+  it("handles scp-form remotes without a user", () => {
+    const t = seedTerms({ ...base, remoteUrls: ["myhost:orgname/reponame.git"], projectPaths: [] });
+    expect(t).toEqual(expect.arrayContaining(["orgname", "reponame"]));
+    expect(t).not.toContain("myhost:orgname");
+  });
   it("includes hostname and username, drops short and stoplisted (case-insensitive)", () => {
     const t = seedTerms({ ...base, projectPaths: ["C:\\Users\\SRC\\ab"], hostname: "DESKTOP-XYZ", username: "bob" });
     expect(t).toContain("DESKTOP-XYZ");
