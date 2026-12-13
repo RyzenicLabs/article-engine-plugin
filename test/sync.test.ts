@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "../src/config.js";
 import { paths } from "../src/config.js";
 import type { Signal } from "../src/extract.js";
@@ -23,6 +23,21 @@ function globalConfig(): string {
 const sig = (id: string): Signal => ({
   id, machine: "m1", date: "2026-12-13", source: "session",
   concept: "c " + id, category: "x", why_relevant: "w", depth_hint: "d", tech: ["ts"],
+});
+
+const savedEnv = { g: process.env.GIT_CONFIG_GLOBAL, n: process.env.GIT_CONFIG_NOSYSTEM };
+let isoDir: string;
+beforeAll(() => {
+  vi.setConfig({ testTimeout: 60000 });
+  isoDir = mkdtempSync(join(tmpdir(), "ae-gitcfg-"));
+  writeFileSync(join(isoDir, "gitconfig"), "");
+  process.env.GIT_CONFIG_GLOBAL = join(isoDir, "gitconfig");
+  process.env.GIT_CONFIG_NOSYSTEM = "1";
+});
+afterAll(() => {
+  if (savedEnv.g === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = savedEnv.g;
+  if (savedEnv.n === undefined) delete process.env.GIT_CONFIG_NOSYSTEM; else process.env.GIT_CONFIG_NOSYSTEM = savedEnv.n;
+  rmSync(isoDir, { recursive: true, force: true });
 });
 
 let tmp: string, bare: string, home: string, cfg: Config;
@@ -121,5 +136,93 @@ describe("sync", () => {
     writeOutbox(home, [sig("d1")]);
     await expect(pushOutbox(home, cfg)).rejects.toThrow();
     expect(readdirSync(paths(home).outbox)).toEqual(["d1.json"]);
+  });
+
+  it("sets neutralizing repo-local config", async () => {
+    await ensureClone(home, cfg);
+    const r = paths(home).repo;
+    expect(git(r, "config", "--local", "commit.gpgsign")).toBe("false");
+    expect(git(r, "config", "--local", "core.autocrlf")).toBe("false");
+    expect(git(r, "config", "--local", "pull.rebase")).toBe("true");
+    const hp = git(r, "config", "--local", "core.hooksPath");
+    expect(hp.replace(/\\/g, "/").startsWith(home.replace(/\\/g, "/"))).toBe(true);
+    expect(existsSync(hp) && readdirSync(hp).length === 0).toBe(true);
+  });
+
+  it("recovers from a dirty working tree", async () => {
+    await ensureClone(home, cfg);
+    writeOutbox(home, [sig("a1")]);
+    await pushOutbox(home, cfg);
+    const r = paths(home).repo;
+    writeFileSync(join(r, "signals", "m1", "a1.json"), "tampered\n");
+    writeFileSync(join(r, "signals", "m1", "stray.json"), "x\n");
+    writeOutbox(home, [sig("b1")]);
+    expect(await pushOutbox(home, cfg)).toEqual({ pushed: 1 });
+    expect(existsSync(join(r, "signals", "m1", "stray.json"))).toBe(false);
+  });
+
+  it("recovers from a stuck rebase", async () => {
+    await ensureClone(home, cfg);
+    const r = paths(home).repo;
+    const other = join(tmp, "other");
+    git(tmp, "clone", bare, other);
+    git(other, "config", "user.name", "o");
+    git(other, "config", "user.email", "o@x.test");
+    writeFileSync(join(other, "f.txt"), "one\n");
+    git(other, "add", ".");
+    git(other, "commit", "-m", "o1");
+    git(other, "push", "origin", "main");
+    writeFileSync(join(r, "f.txt"), "two\n");
+    git(r, "add", ".");
+    git(r, "commit", "-m", "local");
+    try { git(r, "pull", "--rebase"); } catch { /* conflict expected */ }
+    expect(existsSync(join(r, ".git", "rebase-merge")) || existsSync(join(r, ".git", "rebase-apply"))).toBe(true);
+    writeOutbox(home, [sig("z1")]);
+    // local conflicting commit is kept as unpushed, so rebase conflicts again: must reject cleanly, not stay mid-rebase
+    await expect(pushOutbox(home, cfg)).rejects.toThrow();
+    expect(existsSync(join(r, ".git", "rebase-merge")) || existsSync(join(r, ".git", "rebase-apply"))).toBe(false);
+    expect(readdirSync(paths(home).outbox)).toEqual(["z1.json"]);
+  });
+
+  it("pushes to an empty remote", async () => {
+    const empty = join(tmp, "empty.git");
+    git(tmp, "init", "--bare", "-b", "main", empty);
+    const c = { ...cfg, repoSshUrl: empty };
+    await ensureClone(home, c);
+    writeOutbox(home, [sig("e1")]);
+    expect(await pushOutbox(home, c)).toEqual({ pushed: 1 });
+    expect(git(empty, "ls-tree", "-r", "--name-only", "main").split(/\r?\n/)).toContain("signals/m1/e1.json");
+    expect(readdirSync(paths(home).outbox)).toEqual([]);
+  });
+
+  it("clears outbox files already committed when nothing is staged", async () => {
+    await ensureClone(home, cfg);
+    writeOutbox(home, [sig("a1")]);
+    await pushOutbox(home, cfg);
+    writeOutbox(home, [sig("a1")]);
+    expect(await pushOutbox(home, cfg)).toEqual({ pushed: 0 });
+    expect(readdirSync(paths(home).outbox)).toEqual([]);
+  });
+
+  it("retries the push when the remote advances after the pull", async () => {
+    await ensureClone(home, cfg);
+    writeOutbox(home, [sig("r1")]);
+    const other = join(tmp, "other");
+    const r = await pushOutbox(home, cfg, {
+      beforePush: async () => {
+        git(tmp, "clone", bare, other);
+        git(other, "config", "user.name", "o");
+        git(other, "config", "user.email", "o@x.test");
+        writeFileSync(join(other, "late.txt"), "x\n");
+        git(other, "add", ".");
+        git(other, "commit", "-m", "late");
+        git(other, "push", "origin", "main");
+      },
+    });
+    expect(r).toEqual({ pushed: 1 });
+    const check = join(tmp, "check");
+    git(tmp, "clone", bare, check);
+    expect(existsSync(join(check, "late.txt"))).toBe(true);
+    expect(existsSync(join(check, "signals", "m1", "r1.json"))).toBe(true);
   });
 });
